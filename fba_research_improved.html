@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>FBAリサーチ＆利益計算</title>
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #ffffff; --text: #1a1a1a; --sub: #666666;
+    --primary: #0066cc; --plus: #0b875b; --minus: #d93025; --border: #dde2e8;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { font-family: -apple-system, "Hiragino Sans", sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 12px 12px 40px; }
+  .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .video-wrap { position: relative; width: 100%; border-radius: 10px; overflow: hidden; background: #111; margin-bottom: 8px; display: none; }
+  video { width: 100%; display: block; max-height: 260px; object-fit: cover; }
+  .guide-box { position: absolute; left: 6%; right: 6%; top: 34%; bottom: 34%; border: 2px solid rgba(255,255,255,0.85); border-radius: 8px; pointer-events: none; }
+  .guide-line { position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: rgba(255, 59, 48, 0.9); box-shadow: 0 0 6px #ff3b30; pointer-events: none; }
+  .status { font-size: 12px; color: var(--sub); background: #f3f5f8; padding: 8px 10px; border-radius: 8px; margin-bottom: 10px; word-break: break-all; }
+  .scan-btns { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .btn-scan { padding: 13px 8px; font-size: 15px; font-weight: bold; border: none; border-radius: 10px; background: var(--primary); color: #fff; }
+  .btn-scan.stop { background: #555; }
+  .btn-photo { padding: 13px 8px; font-size: 14px; font-weight: bold; border: 1px solid var(--primary); border-radius: 10px; background: #eef5ff; color: var(--primary); text-align: center; }
+  .input-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  input[type="text"], input[type="number"] { width: 100%; padding: 11px; font-size: 16px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  .btn-clear { padding: 0 14px; border: 1px solid var(--border); background: #f0f2f5; border-radius: 8px; font-size: 14px; white-space: nowrap; }
+  .asin-info { font-size: 12px; color: var(--sub); margin-bottom: 10px; min-height: 16px; }
+  .links-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .link-btn { display: block; text-align: center; text-decoration: none; padding: 11px 6px; border-radius: 8px; font-size: 13px; font-weight: bold; color: #fff; }
+  .amz { background: #ff9900; color: #111; }
+  .seller { background: #232f3e; }
+  .mono { background: #0077b6; }
+  .mercari { background: #ea352d; }
+  .cat-toggle, .calc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .cat-btn { padding: 10px; border: 2px solid var(--border); border-radius: 8px; background: #fff; font-size: 14px; font-weight: bold; color: var(--sub); }
+  .cat-btn.active { border-color: var(--primary); background: #eef5ff; color: var(--primary); }
+  label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 4px; font-weight: bold; }
+  .fee-presets { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+  .preset-chip { font-size: 11px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: #f8f9fa; color: #333; }
+  .result-box { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .profit-main, .detail-row, .breakeven { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .profit-val { font-size: 26px; font-weight: 800; }
+  .plus { color: var(--plus); }
+  .minus { color: var(--minus); }
+  .detail-row { font-size: 12px; color: var(--sub); margin-top: 4px; }
+  .breakeven { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 13px; font-weight: bold; }
+  .judge-box { margin-top: 12px; padding: 12px; border-radius: 10px; text-align: center; }
+  .judge-label { font-size: 12px; color: var(--sub); margin-bottom: 6px; }
+  .judge-result { font-size: 20px; font-weight: 800; }
+  .judge-good { color: #0b875b; background: #e8f6ef; }
+  .judge-check { color: #946200; background: #fff5dc; }
+  .judge-bad { color: #d93025; background: #fdecea; }
+  .judge-wait { color: #666; background: #f1f5f9; }
+  .note { font-size: 11px; color: var(--sub); line-height: 1.5; margin-top: 8px; }
+  button { cursor: pointer; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h2>1. バーコード検索＆連携</h2>
+    <div id="videoWrap" class="video-wrap">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="guide-box"></div>
+      <div class="guide-line"></div>
+    </div>
+    <div id="status" class="status">待機中（15〜20cm離し、中央帯にバーコードを横向きで合わせてください）</div>
+    <div class="scan-btns">
+      <button id="scanBtn" class="btn-scan" onclick="toggleScan()">カメラで読取</button>
+      <label class="btn-photo" style="margin:0;display:flex;align-items:center;justify-content:center;">
+        写真から読取
+        <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none" onchange="decodeFromFile(this)">
+      </label>
+    </div>
+
+    <div class="input-row">
+      <input type="text" id="codeInput" inputmode="numeric" placeholder="ISBN / JAN を入力または読取" oninput="updateCode()">
+      <button class="btn-clear" onclick="clearCode()">クリア</button>
+    </div>
+    <div id="asinInfo" class="asin-info"></div>
+
+    <div class="links-grid">
+      <a id="linkAmz" class="link-btn amz" href="#" target="_blank" rel="noopener">Amazon商品ページ</a>
+      <a id="linkSeller" class="link-btn seller" href="#" target="_blank" rel="noopener">セラーセントラル登録</a>
+      <a id="linkMono" class="link-btn mono" href="#" target="_blank" rel="noopener">モノトレーサー(相場)</a>
+      <a id="linkMercari" class="link-btn mercari" href="#" target="_blank" rel="noopener">メルカリ検索</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. FBA利益計算機</h2>
+    <div class="cat-toggle">
+      <button id="catBook" class="cat-btn active" onclick="setCategory('book')">本（成約料80円）</button>
+      <button id="catMedia" class="cat-btn" onclick="setCategory('media')">CD・DVD（成約料140円）</button>
+    </div>
+    <div class="calc-grid">
+      <div><label for="buyPrice">仕入れ値（円）</label><input type="number" id="buyPrice" inputmode="numeric" min="0" placeholder="例: 110" oninput="calc()"></div>
+      <div><label for="sellPrice">想定売値（円）</label><input type="number" id="sellPrice" inputmode="numeric" min="0" placeholder="例: 1200" oninput="calc()"></div>
+    </div>
+    <div class="calc-grid">
+      <div>
+        <label for="fbaFee">FBA配送代行手数料（目安）</label>
+        <input type="number" id="fbaFee" inputmode="numeric" min="0" value="288" oninput="calc()">
+        <div class="fee-presets">
+          <button class="preset-chip" onclick="setFbaFee(288)">288円</button>
+          <button class="preset-chip" onclick="setFbaFee(334)">334円</button>
+          <button class="preset-chip" onclick="setFbaFee(413)">413円</button>
+          <button class="preset-chip" onclick="setFbaFee(434)">434円</button>
+        </div>
+      </div>
+      <div><label for="inboundFee">納品送料・資材（1点あたり）</label><input type="number" id="inboundFee" inputmode="numeric" min="0" value="50" oninput="calc()"></div>
+    </div>
+    <div class="result-box">
+      <div class="profit-main"><span style="font-size:13px;font-weight:bold;">見込み利益</span><span id="profitVal" class="profit-val">0円</span></div>
+      <div class="detail-row"><span>利益率（売値に対する割合）</span><span id="marginVal">0%</span></div>
+      <div class="detail-row"><span>販売手数料 (15%) + 成約料</span><span id="amzFeeVal">0円</span></div>
+      <div class="detail-row"><span>FBA手数料 + 納品コスト</span><span id="totalFbaVal">0円</span></div>
+      <div class="breakeven"><span>損益分岐ライン（赤字にならない売値）</span><span id="breakEvenVal">0円</span></div>
+
+      <div id="judgeBox" class="judge-box judge-wait" aria-live="polite">
+        <div class="judge-label">最低利益500円を基準にした仕入れ判定</div>
+        <div id="judgeResult" class="judge-result">価格を入力してください</div>
+        <div id="judgeDetail" style="font-size:12px;margin-top:5px;">仕入れ値と想定売値を入力すると判定します</div>
+      </div>
+    </div>
+    <div class="note">※利益計算は販売手数料15%・成約料・入力したFBA手数料・納品コストを使った概算です。実際の手数料や適用条件は商品・カテゴリー・サイズ等で異なる場合があります。仕入れ前に最新の手数料を確認してください。</div>
+  </div>
+
+  <canvas id="cropCanvas" style="display:none;"></canvas>
+
+<script>
+  let reader = null;
+  let stream = null;
+  let rafId = null;
+  let isScanning = false;
+  let scanStartTime = 0;
+  let lastCandidate = '';
+  let candidateCount = 0;
+  let isDecodingFrame = false;
+  let category = 'book';
+
+  const setStatus = (msg) => { document.getElementById('status').textContent = msg; };
+
+  function isbn13ToAsin(code) {
+    // 978 ISBNのみISBN-10形式のASINへ変換。979は一律変換しない。
+    if (!/^978\d{10}$/.test(code)) return null;
+    const core = code.slice(3, 12);
+    let sum = 0;
+    for (let i = 0; i < 9; i++) sum += parseInt(core[i], 10) * (10 - i);
+    const rem = 11 - (sum % 11);
+    const check = rem === 10 ? 'X' : (rem === 11 ? '0' : String(rem));
+    return core + check;
+  }
+
+  function updateCode() {
+    const input = document.getElementById('codeInput');
+    const raw = input.value.replace(/\D/g, '');
+    input.value = raw;
+    const info = document.getElementById('asinInfo');
+
+    if (!raw) {
+      info.textContent = '';
+      ['linkAmz','linkSeller','linkMono','linkMercari'].forEach(id => {
+        document.getElementById(id).href = '#';
+      });
+      return;
+    }
+
+    const asin = isbn13ToAsin(raw);
+    const target = asin || raw;
+    info.textContent = asin
+      ? `変換ASIN: ${asin}（978 ISBN）`
+      : (raw.startsWith('979') ? `ISBN: ${raw}（979はASINへ自動変換しません）` : `コード: ${raw}`);
+
+    document.getElementById('linkAmz').href = asin
+      ? `https://www.amazon.co.jp/dp/${asin}`
+      : `https://www.amazon.co.jp/s?k=${encodeURIComponent(raw)}`;
+    document.getElementById('linkSeller').href =
+      `https://sellercentral.amazon.co.jp/product-search/search?q=${encodeURIComponent(target)}`;
+    document.getElementById('linkMono').href =
+      `https://mnrate.com/search?i=All&kwd=${encodeURIComponent(target)}`;
+    document.getElementById('linkMercari').href =
+      `https://jp.mercari.com/search?keyword=${encodeURIComponent(raw)}`;
+  }
+
+  function clearCode() {
+    document.getElementById('codeInput').value = '';
+    updateCode();
+    setStatus('コードをクリアしました');
+  }
+
+  function createReader() {
+    const hints = new Map();
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+      ZXing.BarcodeFormat.EAN_13,
+      ZXing.BarcodeFormat.EAN_8,
+      ZXing.BarcodeFormat.UPC_A,
+      ZXing.BarcodeFormat.UPC_E
+    ]);
+    hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+    const newReader = new ZXing.MultiFormatReader();
+    newReader.setHints(hints);
+    return newReader;
+  }
+
+  function stopScan() {
+    isScanning = false;
+    isDecodingFrame = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+      stream = null;
+    }
+    const video = document.getElementById('video');
+    video.srcObject = null;
+    document.getElementById('videoWrap').style.display = 'none';
+    const btn = document.getElementById('scanBtn');
+    btn.textContent = 'カメラで読取';
+    btn.classList.remove('stop');
+  }
+
+  async function toggleScan() {
+    if (isScanning) {
+      stopScan();
+      setStatus('停止しました');
+      return;
+    }
+    if (typeof ZXing === 'undefined') {
+      setStatus('エラー: ZXing読み込み失敗。通信環境を確認してください');
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus('この環境ではカメラを起動できません。HTTPSのページで開いてください');
+      return;
+    }
+
+    const wrap = document.getElementById('videoWrap');
+    const video = document.getElementById('video');
+    const btn = document.getElementById('scanBtn');
+    wrap.style.display = 'block';
+    btn.textContent = 'スキャン停止';
+    btn.classList.add('stop');
+    setStatus('カメラ起動中...');
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
+      });
+      video.srcObject = stream;
+      await video.play();
+
+      reader = createReader();
+      isScanning = true;
+      scanStartTime = performance.now();
+      lastCandidate = '';
+      candidateCount = 0;
+      setStatus('ピント合わせ中…（15〜20cm離してください）');
+
+      const canvas = document.getElementById('cropCanvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+      const loop = () => {
+        if (!isScanning) return;
+        if (!isDecodingFrame && video.readyState >= 2 && video.videoWidth > 0) {
+          isDecodingFrame = true;
+          try {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const sx = Math.floor(vw * 0.06);
+            const sy = Math.floor(vh * 0.34);
+            const sw = Math.floor(vw * 0.88);
+            const sh = Math.floor(vh * 0.32);
+
+            canvas.width = sw;
+            canvas.height = sh;
+            ctx.filter = 'grayscale(100%) contrast(135%)';
+            ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+
+            const luminanceSource = new ZXing.HTMLCanvasElementLuminanceSource(canvas);
+            const binaryBitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminanceSource));
+            const res = reader.decode(binaryBitmap);
+
+            if (res && performance.now() - scanStartTime > 500) {
+              const text = res.getText();
+              if (/^19[12]\d{10}$/.test(text)) {
+                setStatus(`下段(${text})を検出中…上段978に合わせてください`);
+              } else if (text === lastCandidate) {
+                candidateCount += 1;
+                setStatus(`照合中 (${candidateCount}/2): ${text}`);
+                if (candidateCount >= 2) {
+                  document.getElementById('codeInput').value = text;
+                  updateCode();
+                  setStatus(`読取完了: ${text}`);
+                  if (navigator.vibrate) navigator.vibrate(80);
+                  stopScan();
+                  return;
+                }
+              } else {
+                lastCandidate = text;
+                candidateCount = 1;
+                setStatus(`候補検出 (1/2): ${text}`);
+              }
+            }
+          } catch (_) {
+            // 未検出フレームはスキップ
+          } finally {
+            isDecodingFrame = false;
+          }
+        }
+        rafId = requestAnimationFrame(loop);
+      };
+      rafId = requestAnimationFrame(loop);
+    } catch (e) {
+      stopScan();
+      setStatus(`起動エラー: ${e?.name || e} / ${e?.message || ''}`);
+    }
+  }
+
+  async function decodeFromFile(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (typeof ZXing === 'undefined') {
+      setStatus('エラー: ZXing読み込み失敗。通信環境を確認してください');
+      input.value = '';
+      return;
+    }
+    setStatus('画像を解析中...');
+    const url = URL.createObjectURL(file);
+    try {
+      const hints = new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+        ZXing.BarcodeFormat.EAN_13,
+        ZXing.BarcodeFormat.EAN_8,
+        ZXing.BarcodeFormat.UPC_A,
+        ZXing.BarcodeFormat.UPC_E
+      ]);
+      hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+      const imgReader = new ZXing.BrowserMultiFormatReader(hints);
+      const res = await imgReader.decodeFromImageUrl(url);
+      const text = res.getText();
+      document.getElementById('codeInput').value = text;
+      updateCode();
+      setStatus(`写真から読取完了: ${text}`);
+    } catch (e) {
+      setStatus('画像からバーコードを検出できませんでした');
+    } finally {
+      URL.revokeObjectURL(url);
+      input.value = '';
+    }
+  }
+
+  function setCategory(cat) {
+    category = cat;
+    document.getElementById('catBook').classList.toggle('active', cat === 'book');
+    document.getElementById('catMedia').classList.toggle('active', cat === 'media');
+    calc();
+  }
+
+  function setFbaFee(val) {
+    document.getElementById('fbaFee').value = val;
+    calc();
+  }
+
+  function calc() {
+    const buy = Number(document.getElementById('buyPrice').value) || 0;
+    const sell = Number(document.getElementById('sellPrice').value) || 0;
+    const fba = Number(document.getElementById('fbaFee').value) || 0;
+    const inbound = Number(document.getElementById('inboundFee').value) || 0;
+    const MIN_PROFIT = 500;
+
+    const closingFee = category === 'book' ? 80 : 140;
+    const refFee = Math.round(sell * 0.15);
+    const totalAmzFee = sell > 0 ? refFee + closingFee : 0;
+    const totalFbaCost = fba + inbound;
+    const profit = sell > 0 ? sell - buy - totalAmzFee - totalFbaCost : 0;
+    const margin = sell > 0 ? ((profit / sell) * 100).toFixed(1) : '0.0';
+    const breakEven = Math.ceil((buy + closingFee + totalFbaCost) / 0.85);
+
+    const pEl = document.getElementById('profitVal');
+    pEl.textContent = `${profit.toLocaleString()}円`;
+    pEl.className = 'profit-val ' + (profit > 0 ? 'plus' : (profit < 0 ? 'minus' : ''));
+    document.getElementById('marginVal').textContent = `${margin}%`;
+    document.getElementById('amzFeeVal').textContent = `${totalAmzFee.toLocaleString()}円`;
+    document.getElementById('totalFbaVal').textContent = `${totalFbaCost.toLocaleString()}円`;
+    document.getElementById('breakEvenVal').textContent = `${breakEven.toLocaleString()}円`;
+
+    const judgeBox = document.getElementById('judgeBox');
+    const judgeResult = document.getElementById('judgeResult');
+    const judgeDetail = document.getElementById('judgeDetail');
+    judgeBox.className = 'judge-box';
+
+    if (document.getElementById('buyPrice').value === '' ||
+        document.getElementById('sellPrice').value === '') {
+      judgeBox.classList.add('judge-wait');
+      judgeResult.textContent = '価格を入力してください';
+      judgeDetail.textContent = '仕入れ値と想定売値を入力すると判定します';
+    } else if (buy < 0 || sell <= 0 || fba < 0 || inbound < 0) {
+      judgeBox.classList.add('judge-wait');
+      judgeResult.textContent = '入力を確認してください';
+      judgeDetail.textContent = '価格・手数料は0以上、想定売値は1円以上にしてください';
+    } else if (profit >= MIN_PROFIT) {
+      judgeBox.classList.add('judge-good');
+      judgeResult.textContent = '仕入れ候補！';
+      judgeDetail.textContent = `最低利益500円クリア！ 利益 ${profit.toLocaleString()}円`;
+    } else if (profit >= 0) {
+      judgeBox.classList.add('judge-check');
+      judgeResult.textContent = '要検討';
+      judgeDetail.textContent = `利益は${profit.toLocaleString()}円。あと${(MIN_PROFIT - profit).toLocaleString()}円必要です`;
+    } else {
+      judgeBox.classList.add('judge-bad');
+      judgeResult.textContent = '見送り';
+      judgeDetail.textContent = `赤字です。損失 ${Math.abs(profit).toLocaleString()}円`;
+    }
+  }
+
+  // ページを離れるときにカメラを確実に停止
+  window.addEventListener('pagehide', stopScan);
+  calc();
+</script>
+</body>
+</html>
